@@ -1,0 +1,32 @@
+name: linear-x101-bridge
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: bridge
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run bridge
+        env:
+          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
+          CAPY_API_KEY: ${{ secrets.CAPY_API_KEY }}
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+          CAPY_PROJECT_ID: project_01M8ZGR4ZM085ENQKNTR91TENH
+          CAPY_DEVICE_ID: device_01M8ZGFN19Q07ZV3QHCYZEMPPA
+          INSTABOX_MACHINE_ID: m_agq72hbgknbdilaiv76l3kkvc4
+        run: python3 bridge.py
+      - name: Save state
+        run: |
+          if [ -n "$(git status --porcelain state.json)" ]; then
+            git config user.name "bridge-bot"
+            git config user.email "bridge-bot@users.noreply.github.com"
+            git add state.json && git commit -m "state" -q && git push -q
+          fi
