@@ -89,6 +89,7 @@ def main():
                 woke = wake_x101()
             msg = (f"Linear issue {it['identifier']}: {it['title']}\n{it['url']}\n\n{it.get('description') or ''}\n\n"
                    + "".join(f"\n[comment] {c['body']}\n" for c in human)
+                   + "\n\n转写规则：中文音频/播客一律用 x101 上的 `pod-zh <音频URL或路径> <输出.txt>`（Qwen3-ASR-1.7B）；英文或其他语言用 /data/opt/cohere-asr（Cohere Transcribe 2）。"
                    + "\n\n完成后，最后一条回复请用中文直接给出完整结果（包括完整文稿/分析正文，不要只给文件路径），这条回复会被原样贴回 Linear。需要我补充信息时直接提问。")
             t = http("POST", CAPY + "/threads", {"requestId": "lin-" + it["id"], "projectId": PROJECT,
                      "title": f"{it['identifier']} {it['title']}"[:120], "message": msg,
