@@ -110,7 +110,14 @@ def main():
             save(s)
             continue
         th = http("GET", f"{CAPY}/threads/{st['thread']}")
-        msgs = http("GET", f"{CAPY}/threads/{st['thread']}/messages").get("items", [])
+        msgs, cur = [], None
+        for _ in range(50):  # messages API pages oldest-first; follow "after" cursor
+            r = http("GET", f"{CAPY}/threads/{st['thread']}/messages?limit=100" + (f"&after={cur}" if cur else ""))
+            msgs += r.get("items", [])
+            nxt = r.get("cursor")
+            if not nxt or nxt == cur or not r.get("items"):
+                break
+            cur = nxt
         if th["status"] in ("idle", "waiting", "failed") and not th.get("queuedAt"):
             outs = [m for m in msgs if m.get("source") == "assistant" and m["id"] not in st["posted"]]
             last_user = max([i for i, m in enumerate(msgs) if m.get("source") == "user"], default=-1)
