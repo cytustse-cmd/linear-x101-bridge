@@ -104,7 +104,7 @@ def main():
         if new:
             if not woke:
                 woke = wake_x101()
-            http("POST", f"{CAPY}/threads/{st['thread']}/message", {"message": "\n\n".join(c["body"] for c in new)})
+            http("POST", f"{CAPY}/threads/{st['thread']}/message", {"text": "\n\n".join(c["body"] for c in new), "model": {"modelId": MODEL}, "clientKey": "lc-" + new[-1]["id"][:60]})
             st["seen"] += [c["id"] for c in new]
             save(s)
             continue
