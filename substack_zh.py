@@ -16,6 +16,7 @@ DEVICE = os.environ.get("CAPY_TOKYO_DEVICE_ID", "device_01M9M0F20NTJ5W1TZBCTQMGW
 MODEL = os.environ.get("ZH_MODEL", "custom/subq-savant-latest")
 STATE = "substack_state.json"
 FEEDS = "substack_feeds.txt"
+RECENT_DAYS = int(os.environ.get("RECENT_DAYS", "10"))
 MAX_ITEMS = int(os.environ.get("ZH_MAX_ITEMS", "60"))
 FIRST_RUN_DAYS = int(os.environ.get("ZH_FIRST_DAYS", "7"))
 PARALLEL = int(os.environ.get("ZH_PARALLEL", "3"))
@@ -111,15 +112,13 @@ def main():
     s = load()
     s.setdefault("pending", {})
     allit = items()
-    first = not s["seen"]
-    cutoff = datetime.now(timezone.utc) - timedelta(days=FIRST_RUN_DAYS)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)
     new = [i for i in allit if i["id"] not in s["seen"]]
-    if first:
-        for i in new:
-            if datetime.fromisoformat(i["date"]) < cutoff: s["seen"][i["id"]] = "skipped-old"
-        new = [i for i in new if i["id"] not in s["seen"]]
-    new.sort(key=lambda i: i["date"])
-    new = new[-(int(ONLY) if ONLY else MAX_ITEMS):]
+    for i in new:
+        if datetime.fromisoformat(i["date"]) < cutoff: s["seen"][i["id"]] = "skipped-old"
+    new = [i for i in new if i["id"] not in s["seen"]]
+    new.sort(key=lambda i: datetime.fromisoformat(i["date"]), reverse=True)
+    new = new[:(int(ONLY) if ONLY else MAX_ITEMS)]
     print(f"{len(allit)} items, {len(new)} to translate")
     queue, running, done = list(new), {}, 0
     while queue or running:
