@@ -1,0 +1,35 @@
+name: substack-zh
+on:
+  schedule:
+    - cron: "0 19 */2 * *"   # 03:00 CST, every other day
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: substack-zh
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - name: Translate new Substack posts on tokyo via Capy
+        env:
+          CAPY_API_KEY: ${{ secrets.CAPY_API_KEY }}
+          CAPY_PROJECT_ID: project_01M8ZGR4ZM085ENQKNTR91TENH
+          CAPY_TOKYO_DEVICE_ID: device_01M9M0F20NTJ5W1TZBCTQMGWWR
+          ZH_MODEL: custom/subq-savant-latest
+        run: python3 substack_zh.py
+      - name: Save state
+        if: always()
+        run: |
+          for i in 1 2 3; do
+            git pull -q --rebase origin main || true
+            if [ -n "$(git status --porcelain substack_state.json)" ]; then
+              git config user.name "bridge-bot"
+              git config user.email "bridge-bot@users.noreply.github.com"
+              git add substack_state.json && git commit -m "substack-zh state" -q
+            fi
+            git push -q && break || sleep 5
+          done
