@@ -85,41 +85,21 @@ def items():
                         "html": it.findtext(CNS) or it.findtext("description") or ""})
     return out
 
+SRC = os.environ.get("ZH_SRC", "https://43-153-143-127.sslip.io/src-o9vh6pUP1ESVShzS")
+
 def archive():
-    """Every free post in each publication's archive (newest first), without bodies."""
-    out = []
-    for url in [l.strip() for l in open(FEEDS) if l.strip()]:
-        base = url.rsplit("/feed", 1)[0]; cur = None; ftitle = base
-        for _ in range(200):
-            q = f"{base}/api/v1/archive?sort=new&limit=25" + (f"&cursor={cur}" if cur else "")
-            try: d = http("GET", q, timeout=40)
-            except Exception as e:
-                print("archive err", base, str(e)[:120]); time.sleep(30)
-                try: d = http("GET", q, timeout=40)
-                except Exception: break
-            ps = d.get("posts", []) if isinstance(d, dict) else d
-            for p in ps:
-                if p.get("audience") != "everyone" or p.get("type") not in ("newsletter", "thread", None): continue
-                link = p.get("canonical_url") or f"{base}/p/{p['slug']}"
-                pb = (p.get("publishedBylines") or [{}])
-                out.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "feed": url, "feed_title": "",
-                            "title": p.get("title") or "", "link": link, "date": p.get("post_date"), "slug": p["slug"],
-                            "base": base, "author": (pb[0] or {}).get("name", ""), "html": None})
-            cur = d.get("nextCursor") if isinstance(d, dict) else None
-            time.sleep(2)
-            if not ps or not cur: break
+    """Free archive posts mirrored on tokyo (Substack blocks GitHub IPs)."""
+    out = http("GET", SRC + "/index.json", timeout=60)
+    feeds = {l.strip() for l in open(FEEDS) if l.strip()}
+    out = [dict(i, html=None) for i in out if i["feed"] in feeds and i.get("date")]
     for i in out:
-        try: datetime.fromisoformat(i["date"].replace("Z", "+00:00"))
-        except Exception: i["date"] = datetime.now(timezone.utc).isoformat()
-        i["date"] = i["date"].replace("Z", "+00:00")
+        try: datetime.fromisoformat(i["date"])
+        except Exception: i["date"] = "2000-01-01T00:00:00+00:00"
     return out
 
 def fill_body(it):
     if it.get("html") is None:
-        d = http("GET", f"{it['base']}/api/v1/posts/{it['slug']}", timeout=40)
-        it["html"] = d.get("body_html") or ""
-        it["feed_title"] = (d.get("publication") or {}).get("name") or it["author"] or it["base"]
-        time.sleep(1)
+        it["html"] = http("GET", f"{SRC}/{it['id']}.html", timeout=60, raw=True).decode("utf-8", "replace")
     return it
 
 PROMPT = """把下面这篇 Substack 文章完整翻译成简体中文（不是摘要，逐段全文翻译，语气自然、像中文母语作者写的；人名地名首次出现时括注原文；保留所有 HTML 标签、链接和图片，只翻译文字）。
