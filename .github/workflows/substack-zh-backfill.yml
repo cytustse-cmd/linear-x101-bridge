@@ -1,0 +1,37 @@
+name: substack-zh-backfill
+on:
+  schedule:
+    - cron: "30 */6 * * *"   # every 6h until the archive is done
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: substack-zh
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v4
+      - name: Translate archive posts (newest first) on tokyo via Capy
+        env:
+          CAPY_API_KEY: ${{ secrets.CAPY_API_KEY }}
+          CAPY_PROJECT_ID: project_01M8ZGR4ZM085ENQKNTR91TENH
+          CAPY_TOKYO_DEVICE_ID: device_01M9M0F20NTJ5W1TZBCTQMGWWR
+          ZH_MODEL: custom/subq-savant-latest
+          ZH_BACKFILL: "1"
+          ZH_MAX_ITEMS: "500"
+          ZH_BUDGET_MIN: "300"
+        run: python3 substack_zh.py
+      - name: Save state
+        if: always()
+        run: |
+          git config user.name "bridge-bot"
+          git config user.email "bridge-bot@users.noreply.github.com"
+          if [ -n "$(git status --porcelain substack_state.json)" ]; then
+            git add substack_state.json && git commit -m "substack-zh backfill state" -q
+          fi
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase origin main && git push -q && break || sleep 7
+          done

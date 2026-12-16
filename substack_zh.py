@@ -19,6 +19,7 @@ FEEDS = "substack_feeds.txt"
 RECENT_DAYS = int(os.environ.get("RECENT_DAYS", "10"))
 MAX_ITEMS = int(os.environ.get("ZH_MAX_ITEMS", "60"))
 FIRST_RUN_DAYS = int(os.environ.get("ZH_FIRST_DAYS", "7"))
+BACKFILL = os.environ.get("ZH_BACKFILL") == "1"
 PARALLEL = int(os.environ.get("ZH_PARALLEL", "3"))
 ONLY = os.environ.get("ZH_ONLY")  # optional: limit to N items (testing)
 CNS = "{http://purl.org/rss/1.0/modules/content/}encoded"
@@ -83,6 +84,43 @@ def items():
                         "html": it.findtext(CNS) or it.findtext("description") or ""})
     return out
 
+def archive():
+    """Every free post in each publication's archive (newest first), without bodies."""
+    out = []
+    for url in [l.strip() for l in open(FEEDS) if l.strip()]:
+        base = url.rsplit("/feed", 1)[0]; cur = None; ftitle = base
+        for _ in range(200):
+            q = f"{base}/api/v1/archive?sort=new&limit=25" + (f"&cursor={cur}" if cur else "")
+            try: d = http("GET", q, timeout=40)
+            except Exception as e:
+                print("archive err", base, str(e)[:120]); time.sleep(30)
+                try: d = http("GET", q, timeout=40)
+                except Exception: break
+            ps = d.get("posts", []) if isinstance(d, dict) else d
+            for p in ps:
+                if p.get("audience") != "everyone" or p.get("type") not in ("newsletter", "thread", None): continue
+                link = p.get("canonical_url") or f"{base}/p/{p['slug']}"
+                pb = (p.get("publishedBylines") or [{}])
+                out.append({"id": hashlib.sha1(link.encode()).hexdigest()[:16], "feed": url, "feed_title": "",
+                            "title": p.get("title") or "", "link": link, "date": p.get("post_date"), "slug": p["slug"],
+                            "base": base, "author": (pb[0] or {}).get("name", ""), "html": None})
+            cur = d.get("nextCursor") if isinstance(d, dict) else None
+            time.sleep(2)
+            if not ps or not cur: break
+    for i in out:
+        try: datetime.fromisoformat(i["date"].replace("Z", "+00:00"))
+        except Exception: i["date"] = datetime.now(timezone.utc).isoformat()
+        i["date"] = i["date"].replace("Z", "+00:00")
+    return out
+
+def fill_body(it):
+    if it.get("html") is None:
+        d = http("GET", f"{it['base']}/api/v1/posts/{it['slug']}", timeout=40)
+        it["html"] = d.get("body_html") or ""
+        it["feed_title"] = (d.get("publication") or {}).get("name") or it["author"] or it["base"]
+        time.sleep(1)
+    return it
+
 PROMPT = """把下面这篇 Substack 文章完整翻译成简体中文（不是摘要，逐段全文翻译，语气自然、像中文母语作者写的；人名地名首次出现时括注原文；保留所有 HTML 标签、链接和图片，只翻译文字）。
 
 完成后用 shell 把结果写入文件 ~/rss-zh/done/{id}.html （目录不存在就 mkdir -p），文件内容严格按这个格式：
@@ -97,6 +135,8 @@ PROMPT = """把下面这篇 Substack 文章完整翻译成简体中文（不是�
 """
 
 def start(it):
+    fill_body(it)
+    if len(re.sub("<[^>]+>", "", it["html"])) < 200: raise RuntimeError("empty body")
     meta = json.dumps({k: it[k] for k in ("id", "feed", "feed_title", "title", "link", "date", "author")}, ensure_ascii=False)
     msg = PROMPT.format(id=it["id"], meta=meta, title=it["title"], body=simplify(it["html"]))
     t = http("POST", CAPY + "/threads", {"requestId": "zh-" + it["id"] + "-" + str(int(time.time())), "projectId": PROJECT,
@@ -111,17 +151,18 @@ def status(tid):
 def main():
     s = load()
     s.setdefault("pending", {})
-    allit = items()
-    cutoff = datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)
-    new = [i for i in allit if i["id"] not in s["seen"]]
-    for i in new:
-        if datetime.fromisoformat(i["date"]) < cutoff: s["seen"][i["id"]] = "skipped-old"
-    new = [i for i in new if i["id"] not in s["seen"]]
+    allit = archive() if BACKFILL else items()
+    cutoff = datetime.now(timezone.utc) - timedelta(days=36500 if BACKFILL else RECENT_DAYS)
+    new = [i for i in allit if s["seen"].get(i["id"]) in (None, "skipped-old")]
+    new = [i for i in new if BACKFILL or datetime.fromisoformat(i["date"]) >= cutoff]
+    seen_ids = set(); new = [i for i in new if not (i["id"] in seen_ids or seen_ids.add(i["id"]))]
     new.sort(key=lambda i: datetime.fromisoformat(i["date"]), reverse=True)
     new = new[:(int(ONLY) if ONLY else MAX_ITEMS)]
     print(f"{len(allit)} items, {len(new)} to translate")
     queue, running, done = list(new), {}, 0
+    t0 = time.time(); BUDGET = int(os.environ.get("ZH_BUDGET_MIN", "300")) * 60
     while queue or running:
+        if time.time() - t0 > BUDGET: queue = []
         while queue and len(running) < PARALLEL:
             it = queue.pop(0)
             try:
@@ -137,8 +178,6 @@ def main():
                 print(st, it["id"], f"https://capy.ai/thread/{tid}")
                 del running[tid]; done += 1; save(s)
     # keep state small: forget ids that no longer appear in feeds
-    live = {i["id"] for i in allit}
-    s["seen"] = {k: v for k, v in s["seen"].items() if k in live}
     save(s)
     print("done", done)
 
