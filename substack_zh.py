@@ -14,6 +14,7 @@ CAPY = "https://api.capy.ai/api/v1"
 PROJECT = os.environ.get("CAPY_PROJECT_ID", "project_01M8ZGR4ZM085ENQKNTR91TENH")
 DEVICE = os.environ.get("CAPY_TOKYO_DEVICE_ID", "device_01M9M0F20NTJ5W1TZBCTQMGWWR")
 MODEL = os.environ.get("ZH_MODEL", "custom/subq-savant-latest")
+FALLBACK = os.environ.get("ZH_FALLBACK_MODEL", "particle/particle-1")  # free Capy model
 STATE = "substack_state.json"
 FEEDS = "substack_feeds.txt"
 RECENT_DAYS = int(os.environ.get("RECENT_DAYS", "10"))
@@ -140,7 +141,7 @@ def start(it):
     meta = json.dumps({k: it[k] for k in ("id", "feed", "feed_title", "title", "link", "date", "author")}, ensure_ascii=False)
     msg = PROMPT.format(id=it["id"], meta=meta, title=it["title"], body=simplify(it["html"]))
     t = http("POST", CAPY + "/threads", {"requestId": "zh-" + it["id"] + "-" + str(int(time.time())), "projectId": PROJECT,
-             "title": ("译 " + it["title"])[:120], "message": msg, "model": {"modelId": MODEL},
+             "title": ("译 " + it["title"])[:120], "message": msg, "model": {"modelId": it.get("model") or MODEL},
              "device": {"deviceId": DEVICE, "workspace": {"kind": "worktree"}}}, timeout=120)
     return t["id"]
 
@@ -173,6 +174,9 @@ def main():
         for tid, it in list(running.items()):
             try: st, q = status(tid)
             except Exception as e: print("status err", e); continue
+            if st == "failed" and not q and not it.get("model") and FALLBACK:
+                it["model"] = FALLBACK; queue.insert(0, it); del running[tid]
+                print("retry with", FALLBACK, it["id"]); continue
             if st in ("idle", "waiting", "failed") and not q:
                 s["seen"][it["id"]] = "ok" if st != "failed" else "failed"
                 print(st, it["id"], f"https://capy.ai/thread/{tid}")
